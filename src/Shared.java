@@ -5,7 +5,7 @@ import java.util.*;
 class Geo {
     private static final double R = 6371E3;
 
-    public static double Haversine(double lat1, double lon1, double lat2, double lon2) {
+    public static double Haversine(double lon1, double lat1, double lon2, double lat2) {
         double half_dlat = Math.toRadians(lat2 - lat1)/2;
         double half_dlon = Math.toRadians(lon2 - lon1)/2;
         double a = Math.pow(Math.sin(half_dlat), 2) + Math.pow(Math.sin(half_dlon), 2) * Math.cos(Math.toRadians(lat1)) * Math.cos(Math.toRadians(lat2));
@@ -42,6 +42,7 @@ class Node {
 class Edge {
     private String id;
     private String target;
+    private double weight;
     private ArrayList<Node> geometry = new ArrayList<Node>();
     private final double V_PEDESTRIAN = 1.5;
 
@@ -58,6 +59,8 @@ class Edge {
         return id;
     }
 
+    public void setWeight(double weight) { this.weight = weight; }
+
     public void setGeometry(String geometry) {
         String[] line = geometry.split("[()]");
         String[] coords = line[1].split(",");
@@ -67,6 +70,24 @@ class Edge {
             double lat = Double.parseDouble(coord1[1]);
             this.geometry.add(new Node(lon, lat));
         }
+        double dist = 0;
+        for (int i = 1; i < this.geometry.size(); i++) {
+            Node node1 = this.geometry.get(i);
+            Node node2 = this.geometry.get(i - 1);
+            dist+=Geo.Haversine(node1.getLon(), node1.getLat(), node2.getLon(), node2.getLat());
+        }
+        weight = dist/V_PEDESTRIAN;
+    }
+
+    public void setGeometryByNodes (ArrayList<Node> geometry) {
+        this.geometry = geometry;
+        double dist = 0;
+        for (int i = 1; i < this.geometry.size(); i++) {
+            Node node1 = this.geometry.get(i);
+            Node node2 = this.geometry.get(i - 1);
+            dist+=Geo.Haversine(node1.getLon(), node1.getLat(), node2.getLon(), node2.getLat());
+        }
+        weight = dist/V_PEDESTRIAN;
     }
 
     public ArrayList<Node> getGeometry() {
@@ -74,13 +95,7 @@ class Edge {
     }
 
     public double getWeight() {
-        double dist = 0;
-        for (int i = 1; i < geometry.size(); i++) {
-            Node node1 = geometry.get(i);
-            Node node2 = geometry.get(i - 1);
-            dist+=Geo.Haversine(node1.getLon(), node1.getLat(), node2.getLon(), node2.getLat());
-        }
-        return dist/V_PEDESTRIAN;
+        return weight;
     }
 }
 
@@ -124,42 +139,109 @@ class Graph {
             Edge e = new Edge(id, target);
             e.setGeometry(geometry);
             edges.computeIfAbsent(source, k -> new ArrayList<Edge>()).add(e);
+
+            e = new Edge(id, source);
+            e.setGeometry(geometry);
+            Collections.reverse(e.getGeometry());
+            edges.computeIfAbsent(target, k -> new ArrayList<Edge>()).add(e);
         }
 
         readerEdges.close();
     }
 
     public String toNearestEdge(double lat, double lon, String nameOfPoint) {
-        String nearestID = "";
-        double minDistance = 1;
-        double[] nearestEdge = new double[2];
+        double minDistance = 500;
+        double[] nearestPathToNode = new double[2];
+
+        String edgeID = null;
+        String sourceID = null;
+        int edgeInSourceIndex = 0;
+        int pathInEdgeGeometryIndex = 0;
         for (Map.Entry<String, List<Edge>> entry : edges.entrySet()) {
             for (int j = 0; j < entry.getValue().size(); j++) {
                 for (int i = 1; i < entry.getValue().get(j).getGeometry().size(); i++) {
                     Node thisNode = entry.getValue().get(j).getGeometry().get(i);
                     Node previousNode = entry.getValue().get(j).getGeometry().get(i - 1);
                     if (Math.abs(thisNode.getLat() - lat) < DELTA && Math.abs(thisNode.getLon() - lon) < DELTA) {
-                        nearestEdge = nodeToPathDistance(new Node(lon, lat), thisNode, previousNode);
-                        double space = nearestEdge[0];
-                        if (space < minDistance) {
-                            minDistance = space;
-                            nearestID = entry.getValue().get(j).getID();
+                        double[] test = nodeToPathDistance(new Node(lon, lat), thisNode, previousNode);
+                        if (test[0] < minDistance) {
+                            nearestPathToNode = test;
+                            minDistance = nearestPathToNode[0];
+                            edgeID = entry.getValue().get(j).getID();
+                            sourceID = entry.getKey();
+                            edgeInSourceIndex = j;
+                            pathInEdgeGeometryIndex = i;
                         }
                     }
                 }
             }
         }
 
-        ////New node and two new edges
-        //Node node_source = nodes.get(edges.get(nearestID).getSource());
-        //Node node_target = nodes.get(edges.get(nearestID).getTarget());
-        //double lon_point = node_source.getLon() + nearestEdge[1]*(node_target.getLon() - node_source.getLon());
-        //double lat_point = node_source.getLat() + nearestEdge[1]*(node_target.getLat() - node_source.getLat());
-        //nodes.put(nameOfPoint, new Node(lon_point, lat_point));
-        //edges.put(nameOfPoint + "-0", new Edge(nameOfPoint, edges.get(nearestID).getSource(), ""));
-        //edges.put(nameOfPoint + "-1", new Edge(nameOfPoint, edges.get(nearestID).getTarget(), ""));
+        if (edgeID == null) return "Edges hasn't been found";
 
-        return nearestID;
+        //New node and two new edges in both directions
+
+        Node node1 = edges.get(sourceID).get(edgeInSourceIndex).getGeometry().get(pathInEdgeGeometryIndex);
+        Node node2 = edges.get(sourceID).get(edgeInSourceIndex).getGeometry().get(pathInEdgeGeometryIndex - 1);
+        Node source = nodes.get(sourceID);
+        Node target = nodes.get(edges.get(sourceID).get(edgeInSourceIndex).getTarget());
+        double ratio = nearestPathToNode[1];
+
+        double lon_point = node1.getLon() + ratio*(node2.getLon() - node1.getLon());
+        double lat_point = node1.getLat() + ratio*(node2.getLat() - node1.getLat());
+        Node newNode = new Node(lon_point, lat_point);
+        nodes.put(nameOfPoint, newNode);
+
+        ArrayList<Node> geometry = edges.get(sourceID).get(edgeInSourceIndex).getGeometry();
+
+        //g - geometry, e - edge, s - source, n - new, t - target
+        ArrayList<Node> g_s_n = new ArrayList<>();
+        for (int k = 0; k <= pathInEdgeGeometryIndex - 1; k++)
+            g_s_n.add(geometry.get(k));
+        g_s_n.add(newNode);
+
+        ArrayList<Node> g_n_t = new ArrayList<>();
+        g_n_t.add(newNode);
+        for (int k = pathInEdgeGeometryIndex; k < geometry.size(); k++)
+            g_n_t.add(geometry.get(k));
+
+        ArrayList<Node> g_n_s = new ArrayList<>(g_s_n);
+        Collections.reverse(g_n_s);
+
+        ArrayList<Node> g_t_n = new ArrayList<>(g_n_t);
+        Collections.reverse(g_t_n);
+
+        List<Edge> fromNew = new ArrayList<>();
+        Edge e1 = new Edge(nameOfPoint + "-0", sourceID);
+        e1.setGeometryByNodes(g_n_s);
+        fromNew.add(e1);
+
+        Edge e2 = new Edge(nameOfPoint + "-1", edges.get(sourceID).get(edgeInSourceIndex).getTarget());
+        e2.setGeometryByNodes(g_n_t);
+        fromNew.add(e2);
+
+        edges.put(nameOfPoint, fromNew);
+
+        Edge e1_rev = new Edge(nameOfPoint + "-0", nameOfPoint);
+        e1_rev.setGeometryByNodes(g_s_n);
+
+        Edge e2_rev = new Edge(nameOfPoint + "-1", nameOfPoint);
+        e2_rev.setGeometryByNodes(g_t_n);
+
+        edges.get(sourceID).add(e1_rev);
+        edges.get(edges.get(sourceID).get(edgeInSourceIndex).getTarget()).add(e2_rev);
+
+        //remove old edges
+        List<Edge> targetEdges = edges.get(edges.get(sourceID).get(edgeInSourceIndex).getTarget());
+        for (int i = 0; i < targetEdges.size(); i++) {
+            if (targetEdges.get(i).getID().equals(edgeID)) {
+                targetEdges.remove(i);
+                break;
+            }
+        }
+        edges.get(sourceID).remove(edgeInSourceIndex);
+
+        return edgeID;
     }
 
     public double[] nodeToPathDistance(Node node0, Node node1, Node node2) {
@@ -170,9 +252,9 @@ class Graph {
         double lon2 = node2.getLon();
         double lat2 = node2.getLat();
 
-        double l1 = Math.pow(lon1 - lon0, 2) + Math.pow(lat1 - lat0, 2);
-        double l2 = Math.pow(lon2 - lon0, 2) + Math.pow(lat2 - lat0, 2);
-        double l = Math.pow(lon2 - lon1, 2) + Math.pow(lat2 - lat1, 2);
+        double l1 = Geo.Haversine(lon1, lat1, lon0, lat0);
+        double l2 = Geo.Haversine(lon2, lat2, lon0, lat0);
+        double l = Geo.Haversine(lon1, lat1, lon2, lat2);;
 
         double ratio = (l1 - l2 + l) / 2 / l;
         if (ratio > 1) ratio = 1;
@@ -183,9 +265,37 @@ class Graph {
         return new double[]{h, ratio};
     }
 
-    public double Dijkstra(Node start, Node finish) {
+    public double Dijkstra(String start, String finish) {
+        HashMap<String, Double> times = new HashMap<>();
+        
+        PriorityQueue<AbstractMap.SimpleEntry<Double, String>> queue = new PriorityQueue<>(Comparator.comparingDouble(AbstractMap.SimpleEntry::getKey));
+        times.put(start, 0.0);
+        queue.add(new AbstractMap.SimpleEntry<>(0.0, start));
+        while (!queue.isEmpty()) {
+            AbstractMap.SimpleEntry<Double, String> current = queue.poll();
+            String thisNode = current.getValue();
+            double thisTime = current.getKey();
 
-        return 0;
+            if (thisNode.equals(finish)) return thisTime;
+            double currentTime = times.getOrDefault(thisNode, Double.POSITIVE_INFINITY);
+            if (currentTime < thisTime) continue;
+
+            List<Edge> outers = edges.get(thisNode);
+            if (outers == null) continue;
+
+            for (Edge e : outers) {
+                String nextNode = e.getTarget();
+                double newTime = thisTime + e.getWeight();
+
+                double timeToNext = times.getOrDefault(nextNode, Double.POSITIVE_INFINITY);
+                if (newTime < timeToNext) {
+                    times.put(nextNode, newTime);
+                    queue.add(new AbstractMap.SimpleEntry<>(newTime, nextNode));
+                }
+            }
+        }
+
+        return Double.POSITIVE_INFINITY;
     }
 }
 

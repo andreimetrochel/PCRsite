@@ -17,12 +17,14 @@ public class Main {
         Node finishNode = Node.input(in.nextLine());
 
         //Finding of the nearest road
-        String nearest_start_ID = SPb.toNearestEdge(startNode.getLat(), startNode.getLon(), "");
-        String nearest_finish_ID = SPb.toNearestEdge(finishNode.getLat(), finishNode.getLon(), "");
+        String nearest_start_ID = SPb.toNearestEdge(startNode.getLat(), startNode.getLon(), "start");
+        String nearest_finish_ID = SPb.toNearestEdge(finishNode.getLat(), finishNode.getLon(), "finish");
 
         System.out.println(nearest_start_ID);
         System.out.println(nearest_finish_ID);
 
         System.out.println(Geo.Haversine(startNode.getLat(), startNode.getLon(), finishNode.getLat(), finishNode.getLon()));
+
+        System.out.println(SPb.Dijkstra("start", "finish"));
     }
 }
